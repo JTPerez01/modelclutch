@@ -97,7 +97,7 @@ func polyhedron(in ctx: CGContext, filled: Bool) {
         for k in base.indices { addTri(apex, base[k], base[(k + 1) % base.count], spike: true) }
     }
     tris.sort { $0.depth < $1.depth }
-    let dark = (r: 0.30, g: 0.34, b: 0.40), steel = (r: 0.90, g: 0.93, b: 0.96)
+    let dark = (r: 0.20, g: 0.23, b: 0.27), steel = (r: 0.72, g: 0.75, b: 0.80)
     let deepOrange = (r: 0.82, g: 0.33, b: 0.04), hotOrange = (r: 1.0, g: 0.56, b: 0.16)
     for tri in tris {
         let path = NSBezierPath()
@@ -105,7 +105,7 @@ func polyhedron(in ctx: CGContext, filled: Bool) {
         if filled {
             let shade = min(1, max(0, 0.18 + 0.82 * tri.facing))
             let glow = min(1.12, max(0.78, 0.9 + 0.2 * (tri.depth / 4.5)))
-            if tri.spike && tri.facing > 0.78 {
+            if tri.spike && tri.facing > 0.72 {
                 NSColor(srgbRed: min(1, (deepOrange.r + (hotOrange.r - deepOrange.r) * shade) * glow),
                         green: min(1, (deepOrange.g + (hotOrange.g - deepOrange.g) * shade) * glow),
                         blue: min(1, (deepOrange.b + (hotOrange.b - deepOrange.b) * shade) * glow), alpha: 1).setFill()
@@ -121,6 +121,11 @@ func polyhedron(in ctx: CGContext, filled: Bool) {
             NSColor.black.setFill()
         }
         path.fill()
+        if filled {
+            NSColor.black.withAlphaComponent(0.32).setStroke()
+            path.lineWidth = 1.1
+            path.stroke()
+        }
     }
 }
 
@@ -150,7 +155,7 @@ for points in [16, 32, 128, 256, 512] {
     }
 }
 
-// Menu-bar template: solid silhouette of the stellated solid. 18pt at 2x and 3x.
+// Menu-bar icon: full-color 3D render on transparency (not a flat template). 18pt at 2x and 3x.
 for (scale, suffix) in [(2, "@2x"), (3, "@3x")] {
     let pixels = 18 * scale
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
@@ -160,7 +165,7 @@ for (scale, suffix) in [(2, "@2x"), (3, "@3x")] {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
     let ctx = NSGraphicsContext.current!.cgContext
     ctx.scaleBy(x: CGFloat(pixels) / 100, y: CGFloat(pixels) / 100)
-    polyhedron(in: ctx, filled: false)
+    polyhedron(in: ctx, filled: true)
     NSGraphicsContext.restoreGraphicsState()
     try bitmap.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent("MenuIcon\(suffix).png"))
 }

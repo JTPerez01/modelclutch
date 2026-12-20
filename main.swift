@@ -469,7 +469,7 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let url = Bundle.main.url(forResource: "MenuIcon@3x", withExtension: "png"),
               let image = NSImage(contentsOf: url) else { return nil }
         image.size = NSSize(width: 18, height: 18)
-        image.isTemplate = true
+        image.isTemplate = false
         return image
     }()
 
