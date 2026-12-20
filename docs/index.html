@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ModelClutch — Local LLM Switcher for Mac | llama.cpp &amp; MLX</title>
+  <meta name="description" content="Run GGUF and MLX models from your Mac’s menu bar. Switch between llama.cpp and MLX LM, estimate memory, and check server activity on Apple Silicon.">
+  <link rel="canonical" href="https://jtperez01.github.io/modelclutch/">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="site.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ModelClutch — Switch local LLMs on your Mac">
+  <meta property="og:description" content="Pick a GGUF or MLX model, estimate memory and start a local server from the macOS menu bar.">
+  <meta property="og:url" content="https://jtperez01.github.io/modelclutch/">
+  <meta property="og:image" content="https://jtperez01.github.io/modelclutch/setup.png">
+  <meta property="og:image:alt" content="ModelClutch showing a GGUF model, llama.cpp settings and estimated memory">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context":"https://schema.org",
+    "@type":"SoftwareApplication",
+    "name":"ModelClutch",
+    "url":"https://jtperez01.github.io/modelclutch/",
+    "description":"A macOS menu bar app for switching local llama.cpp and MLX LM servers and monitoring model activity.",
+    "applicationCategory":"DeveloperApplication",
+    "operatingSystem":"macOS 13 or later",
+    "processorRequirements":"Apple Silicon for the prebuilt app",
+    "softwareVersion":"0.1.0-alpha.1",
+    "image":"https://jtperez01.github.io/modelclutch/icon.png",
+    "screenshot":"https://jtperez01.github.io/modelclutch/setup.png",
+    "downloadUrl":"https://github.com/JTPerez01/modelclutch/releases/download/v0.1.0-alpha.1/ModelClutch-arm64.dmg",
+    "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
+    "sameAs":"https://github.com/JTPerez01/modelclutch"
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="icon.png" width="42" height="42" alt="">ModelClutch</a>
+    <nav aria-label="Main"><a href="#setup">Setup</a><a href="gguf-memory-calculator/">Memory calculator</a><a href="https://github.com/JTPerez01/modelclutch">GitHub ↗</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">macOS 13+ &nbsp;/&nbsp; Apple Silicon</p>
+        <h1>Switch local LLMs from your <em>Mac’s menu bar.</em></h1>
+        <p class="lead">Run GGUF files with llama.cpp or start an MLX LM server. ModelClutch remembers your settings and shows what’s running, right down to the context window.</p>
+        <a class="button" href="https://github.com/JTPerez01/modelclutch/releases/tag/v0.1.0-alpha.1">Download Alpha 1 <span aria-hidden="true">↓</span></a>
+        <p class="note">Free · Bring your own models and server.<br>Ad-hoc signed. macOS may block this unnotarized build.</p>
+      </div>
+      <figure>
+        <div class="window">
+          <div class="bar" aria-hidden="true"><i></i>ModelClutch — Set Up Models</div>
+          <img src="setup.png" width="1640" height="1150" alt="Setting up a GGUF file in llama.cpp: a 4,096-token context adds about 0.5 GiB of FP16 cache to 4.8 GiB of weights.">
+        </div>
+      </figure>
+    </section>
+    <section id="setup">
+      <p class="eyebrow">Quick start</p>
+      <h2>How to run a GGUF or MLX model on a Mac</h2>
+      <div class="steps">
+        <article>
+          <h3>01 / Pick the runtime</h3>
+          <p>For a <strong>.gguf</strong> file, install llama.cpp with <code>brew install llama.cpp</code>. Use <code>command -v llama-server</code> to find its executable.</p>
+          <p>For an <strong>MLX</strong> model, install <a href="https://github.com/ml-explore/mlx-lm">MLX LM</a> in a Python environment. Choose that environment’s <code>mlx_lm.server</code>.</p>
+        </article>
+        <article>
+          <h3>02 / Add the model</h3>
+          <p>Drag ModelClutch to Applications and open it. Click the switches icon in the menu bar, then <strong>Set Up Models…</strong> Choose a GGUF file or an MLX folder containing <code>config.json</code> and the weights.</p>
+          <p>For a split GGUF, choose the first shard. Keep the other shards in the same folder.</p>
+        </article>
+        <article>
+          <h3>03 / Connect a client</h3>
+          <p>Choose a free port and check the memory estimate. Click <strong>Add to Menu</strong>, then <strong>Start Model</strong>. Copy the API URL and model ID into your OpenAI-compatible client.</p>
+          <p>For example, a server on port 18080 uses <code>http://127.0.0.1:18080/v1</code>. The app doesn’t send test prompts.</p>
+        </article>
+      </div>
+    </section>
+    <aside>
+      <div>
+        <p class="eyebrow">Memory planning</p>
+        <h2>Will a longer context fit?</h2>
+        <p>For a model with a 128 KiB cache per token, going from 4,096 to 32,768 tokens adds 3.5 GiB. Compare windows before loading the model.</p>
+      </div>
+      <a class="button" href="gguf-memory-calculator/">GGUF memory calculator →</a>
+    </aside>
+    <section class="guide">
+      <h2>Switching models and checking performance</h2>
+      <h3>How do I switch from llama.cpp to MLX LM?</h3>
+      <p>Add both models in setup. Select the runtime and model in the menu, then choose <strong>Apply &amp; Restart</strong>. ModelClutch checks llama.cpp for active work. MLX LM can’t reliably report that activity, so finish requests yourself before switching away. If the next server fails to start, ModelClutch tries to restore the previous one.</p>
+      <h3>Where can I see tokens per second?</h3>
+      <p>For a managed llama.cpp server, the menu samples decode counters from <code>/metrics</code>. A tilde means the rate uses elapsed wall time. Concurrent requests can contribute to the same reading. <strong>Reported context</strong> shows the live window when available.</p>
+      <h3>Can I see which Ollama or LM Studio models are loaded?</h3>
+      <p>Yes. In <strong>Set Up Models… → Running servers</strong>, click <strong>Rescan</strong>. ModelClutch checks the local Ollama and LM Studio APIs on their default ports, 11434 and 1234. This view is read-only; those apps still control their own servers.</p>
+      <a href="https://github.com/JTPerez01/modelclutch#troubleshooting-and-recovery">Troubleshooting and recovery on GitHub ↗</a>
+    </section>
+  </main>
+  <footer><strong>ModelClutch</strong><a href="https://github.com/JTPerez01/modelclutch/issues">Report an issue ↗</a></footer>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GGUF Memory Calculator — LLM RAM &amp; KV Cache | ModelClutch</title>
+  <meta name="description" content="Estimate how much RAM a GGUF model and FP16 KV cache need at different context lengths. Compare 4K, 8K and 32K tokens on a Mac without uploading a model.">
+  <link rel="canonical" href="https://jtperez01.github.io/modelclutch/gguf-memory-calculator/">
+  <link rel="icon" href="../icon.png">
+  <link rel="stylesheet" href="../site.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="GGUF memory and KV cache calculator">
+  <meta property="og:description" content="Compare RAM estimates for different local LLM context windows. No model upload required.">
+  <meta property="og:url" content="https://jtperez01.github.io/modelclutch/gguf-memory-calculator/">
+  <meta property="og:image" content="https://jtperez01.github.io/modelclutch/icon.png">
+  <script src="estimate.js" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="../"><img src="../icon.png" width="42" height="42" alt="">ModelClutch</a>
+    <nav aria-label="Main"><a href="../#setup">Mac setup guide</a><a href="https://github.com/JTPerez01/modelclutch">GitHub ↗</a></nav>
+  </header>
+  <main>
+    <section class="tool">
+      <p class="eyebrow">Local LLM tools &nbsp;/&nbsp; 01</p>
+      <h1>GGUF memory calculator</h1>
+      <p class="lead">Estimate RAM for one model and one full context window. Change the example values to match your model. All calculations run in this browser.</p>
+      <noscript>Enable JavaScript to change the estimate, or use the formula below.</noscript>
+      <div class="calculator">
+        <fieldset>
+          <legend>Model and context</legend>
+          <div class="inputs">
+            <label>Weight files (GiB)<input id="weights" type="number" min="0.001" max="100000" step="any" required value="4.8"></label>
+            <label>Context (tokens)<input id="tokens" type="number" min="1" max="2147483647" required value="4096"></label>
+            <label>Attention layers<input id="layers" type="number" min="1" max="65536" required value="32"></label>
+            <label>KV heads per layer<input id="heads" type="number" min="1" max="65536" required value="8"></label>
+            <label>Key head dimension<input id="key" type="number" min="1" max="65536" required value="128"></label>
+            <label>Value head dimension<input id="value" type="number" min="1" max="65536" required value="128"></label>
+          </div>
+          <p class="note">Add up all GGUF shards. Divide bytes by 1,073,741,824 to get GiB. The default dimensions match Llama 3.1 8B; file size varies by quantization.</p>
+        </fieldset>
+        <div class="result">
+          <h2>Weights + FP16 KV cache</h2>
+          <output aria-live="polite" for="weights tokens layers heads key value">5.30 GiB</output>
+          <p id="breakdown">4.80 GiB files + 0.50 GiB cache</p>
+          <table>
+            <thead><tr><th>Tokens</th><th>KV cache</th><th>Total</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">4,096</th><td>0.50 GiB</td><td>5.30 GiB</td></tr>
+              <tr><th scope="row">8,192</th><td>1.00 GiB</td><td>5.80 GiB</td></tr>
+              <tr><th scope="row">32,768</th><td>4.00 GiB</td><td>8.80 GiB</td></tr>
+            </tbody>
+          </table>
+          <p class="note">Excludes system memory, other apps, runtime buffers and extra requests. These examples don’t check the model’s supported context limit.</p>
+        </div>
+      </div>
+    </section>
+    <section class="guide">
+      <h2>How much RAM does a local LLM need?</h2>
+      <p>The weights are only part of it. As a model reads and generates tokens, it stores attention keys and values in a KV cache. With full attention, doubling the context doubles the estimated cache size, while the weight files stay the same size.</p>
+      <h3>How to calculate FP16 KV cache size</h3>
+      <p><strong>Cache bytes = tokens × layers × KV heads × (key dimension + value dimension) × 2.</strong> Each FP16 element takes two bytes. For 32 layers, 8 KV heads and head dimensions of 128, that’s 131,072 bytes per token. At 8,192 tokens the cache alone is 1 GiB.</p>
+      <h3>Where do I find the dimensions?</h3>
+      <p>Check the model’s configuration for <code>num_hidden_layers</code>, <code>num_key_value_heads</code> and <code>head_dim</code>. Use KV heads, not query heads. For standard attention with equal head widths, the dimension is often <code>hidden_size / num_attention_heads</code>.</p>
+      <h3>Will a 4-bit GGUF use a 4-bit cache?</h3>
+      <p>Not necessarily. Weight quantization and runtime cache precision are separate settings. This calculator uses FP16 for both keys and values. Quantized caches, sliding windows, hybrid models and other attention layouts need a different estimate.</p>
+      <h3>What about Apple Silicon unified memory?</h3>
+      <p>CPU and GPU share the same memory pool. Leave space for macOS and runtime allocations. If memory pressure rises, try a smaller context, reduce concurrent requests or use smaller weights.</p>
+      <a class="button" href="../#setup">Set up a local model on your Mac →</a>
+    </section>
+  </main>
+  <footer><a href="../">ModelClutch</a><a href="https://github.com/JTPerez01/modelclutch/blob/main/model_info.py">See the app’s estimator ↗</a></footer>
+</body>
+</html>

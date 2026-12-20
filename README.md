@@ -1,12 +1,12 @@
 <img src="docs/icon.png" width="92" align="right" alt="">
 
-# ModelClutch
+# ModelClutch — local LLM switcher for macOS
 
-**Switch local LLMs from your Mac’s menu bar.** Pick a runtime, model and context window, see what the server actually reports, and get back to the previous selection if a launch fails.
+**Switch between llama.cpp and MLX LM from your Mac’s menu bar.** Run GGUF files or local MLX models, estimate memory for a context window, and monitor server activity and tokens per second where available. ModelClutch attempts to restore the previous model if a switch fails.
 
-**Alpha · macOS 13+**. Manage llama.cpp and MLX LM, or check what Ollama and LM Studio already have loaded. ModelClutch runs servers under your own login. It doesn’t download weights, run a proxy or send test prompts.
+**Alpha · macOS 13+**. You can also check what Ollama and LM Studio already have loaded in a read-only view. ModelClutch runs servers under your own login. It doesn’t download weights, run a proxy or send test prompts.
 
-[Download the Apple Silicon alpha](https://github.com/JTPerez01/modelclutch/releases/tag/v0.1.0-alpha.1) · [Build from source](#build-from-source)
+[Download for Apple Silicon](https://github.com/JTPerez01/modelclutch/releases/tag/v0.1.0-alpha.1) · [Mac setup guide](https://jtperez01.github.io/modelclutch/#setup) · [GGUF memory calculator](https://jtperez01.github.io/modelclutch/gguf-memory-calculator/) · [Build from source](#build-from-source)
 
 ![ModelClutch setup with an example GGUF, its context settings and memory estimate](docs/setup.png)
 
