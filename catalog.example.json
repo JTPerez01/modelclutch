@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "runtimes": {
+    "local-gguf": {
+      "name": "llama.cpp",
+      "adapter": "llama",
+      "base_url": "http://127.0.0.1:18080/v1",
+      "command": [
+        "/opt/homebrew/bin/llama-server",
+        "--host", "{host}", "--port", "{port}",
+        "-m", "{path}", "--alias", "{id}", "-c", "{context}",
+        "--parallel", "1", "--slots", "--metrics"
+      ],
+      "models": {
+        "my-model": {
+          "name": "My local GGUF",
+          "path": "~/Models/example.gguf",
+          "context": 4096,
+          "max_context": 8192
+        }
+      }
+    }
+  }
+}
