@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
+import subprocess
 
 from model_info import SHARD
 from probes import fetch
@@ -53,6 +54,67 @@ def studio():
     return {"name": "LM Studio", "url": base + "/v1", "online": entries is not None, "models": models}
 
 
+def local_engines():
+    """Match this user's named server processes to their actual listener ports."""
+    try:
+        listeners = subprocess.check_output(
+            ["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), "-iTCP",
+             "-sTCP:LISTEN", "-Fpn"], timeout=3, text=True)
+        ports = {}
+        pid = None
+        for line in listeners.splitlines():
+            if line.startswith("p"):
+                pid = line[1:] if line[1:].isdigit() else None
+            elif pid and line.startswith(("n127.0.0.1:", "n*:")):
+                port = line.rsplit(":", 1)[1]
+                if port.isdigit() and 1024 <= int(port) <= 65535:
+                    ports.setdefault(pid, set()).add(int(port))
+        if not ports:
+            return []
+        names = subprocess.check_output(
+            ["/bin/ps", "-ww", "-p", ",".join(ports), "-o", "pid=,comm="],
+            timeout=2, text=True, errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = set()
+    for line in names.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        pid, path = parts
+        name = Path(path).name.lower()
+        if name in {"omlx", "omlx-cli", "omlx-server"}:
+            engine = "oMLX"
+        elif name in {"splash", "splash-server"} or "/splash/" in path.lower():
+            engine = "Splash"
+        else:
+            continue
+        found.update((engine, port) for port in ports.get(pid, ()))
+    return sorted(found)[:12]
+
+
+def external(engine, port):
+    base = f"http://127.0.0.1:{port}"
+    models = {}
+    for entry in rows(fetch(base + "/v1/models"), "data") or []:
+        mid = entry.get("id")
+        if entry.get("owned_by") != engine.lower() or not isinstance(mid, str) or not mid:
+            continue
+        context = window(entry) or window({"context_length": entry.get("max_model_len")})
+        models[mid] = {"id": mid, "state": "Listed", "context": context}
+    online = bool(models)
+    if engine == "oMLX":
+        status = fetch(base + "/api/status")
+        loaded = status.get("loaded_models") if isinstance(status, dict) else None
+        if isinstance(loaded, list):
+            online = True
+            for mid in loaded:
+                if isinstance(mid, str) and mid:
+                    models.setdefault(mid, {"id": mid})["state"] = "Loaded"
+    return {"name": engine, "url": base + "/v1", "installed": True,
+            "online": online, "models": list(models.values())}
+
+
 def scan(roots):
     """Bound work even if a user chooses a large tree; never follow directory links."""
     found = set()
@@ -93,13 +155,21 @@ def discover(home, extra=None):
         roots = [Path(extra).expanduser().absolute()]
     search = os.pathsep.join(["/opt/homebrew/bin", "/usr/local/bin", str(home / ".local/bin"),
                               str(home / ".lmstudio/bin"), *filter(None, os.get_exec_path())])
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         remote = [pool.submit(probe) for probe in (ollama, studio)]
+        extra_servers = [pool.submit(external, *pair) for pair in local_engines()]
         paths, engines, limited = scan(roots)
         servers = [task.result() for task in remote]
     for server, cli in zip(servers, ("ollama", "lms")):
         app = server["name"] + ".app"
         server["installed"] = bool(shutil.which(cli, path=search) or (Path("/Applications") / app).is_dir()
                                    or (home / "Applications" / app).is_dir() or server["online"])
+    servers.extend(task.result() for task in extra_servers)
+    for name in ("oMLX", "Splash"):
+        if not any(s["name"] == name for s in servers):
+            installed = bool(shutil.which(name.lower(), path=search)) or any(
+                any(folder.glob(name + "*.app")) for folder in (home / "Applications", Path("/Applications")))
+            servers.append({"name": name, "installed": installed, "online": False, "url": "", "models": []})
+    servers.sort(key=lambda s: (not s["online"], not s["installed"]))
     return {"paths": paths, "limited": limited, "servers": servers, "environments": engines,
             "llama": shutil.which("llama-server", path=search), "mlx": shutil.which("mlx_lm.server", path=search)}

@@ -8,6 +8,7 @@ private struct Inventory: Decodable {
             let context: Int?
         }
         let name, url: String
+        var identity: String { name + url }
         let online, installed: Bool
         let models: [Model]
     }
@@ -202,7 +203,7 @@ struct SetupView: View {
     private var serverList: some View {
         ScrollView {
             VStack(spacing: 14) {
-                ForEach(inventory?.servers ?? [], id: \.name) { server in
+                ForEach(inventory?.servers ?? [], id: \.identity) { server in
                     GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
@@ -247,6 +248,9 @@ struct SetupView: View {
                 let result = try await Task.detached {
                     try Controller.call("discover", folder.map { [$0] } ?? []) as Inventory
                 }.value
+                if inventory == nil && result.servers.contains(where: \.online) && selection == nil {
+                    servers = true
+                }
                 inventory = result
                 if let selection, !result.paths.contains(selection), !chosenFiles.contains(selection) { self.selection = nil }
                 if selection == nil, result.paths.count == 1 { selection = result.paths.first }
