@@ -1,17 +1,18 @@
 import AppKit
 
-// Great stellated dodecahedron (Kepler, Harmonices Mundi, 1619): the twelve faces of a
-// dodecahedron extended into pentagrams, drawn as intersecting star faces back-to-front
-// along a five-fold axis. The same projection renders the monochrome menu-bar template.
+// Great stellated dodecahedron (Kepler, Harmonices Mundi, 1619) rendered as a 3D solid:
+// twenty extended points, each the apex of a pyramid over its neighbour ring, over a
+// darker dodecahedral core. Facets are depth-sorted and shaded by their true normals.
 typealias V = (x: Double, y: Double, z: Double)
 func sub(_ a: V, _ b: V) -> V { (a.x - b.x, a.y - b.y, a.z - b.z) }
 func dot(_ a: V, _ b: V) -> Double { a.x * b.x + a.y * b.y + a.z * b.z }
 func cross(_ a: V, _ b: V) -> V { (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
 func len(_ a: V) -> Double { sqrt(dot(a, a)) }
 func norm(_ a: V) -> V { let l = len(a); return (a.x / l, a.y / l, a.z / l) }
+func scaled(_ a: V, _ s: Double) -> V { (a.x * s, a.y * s, a.z * s) }
 
 let phi = (1 + sqrt(5)) / 2
-// Regular dodecahedron vertices.
+// Regular dodecahedron vertices (the twenty points of the great stellated dodecahedron).
 var dodeca: [V] = []
 for sx in [-1.0, 1.0] { for sy in [-1.0, 1.0] { for sz in [-1.0, 1.0] { dodeca.append((sx, sy, sz)) } } }
 for a in [-1.0, 1.0] { for b in [-1.0, 1.0] {
@@ -19,85 +20,107 @@ for a in [-1.0, 1.0] { for b in [-1.0, 1.0] {
     dodeca.append((a / phi, 0, b * phi))
     dodeca.append((a * phi, b / phi, 0))
 } }
-// Face normals point along icosahedron vertices; use one as the view direction (five-fold axis).
-let viewDir = norm((0, 1, phi))
+let units = dodeca.map(norm)
+let coreR = len(dodeca[0])
+func tipPoint(_ i: Int, _ scale: Double) -> V { scaled(units[i], coreR * scale) }
+
+// Generic viewpoint between a face axis and a vertex axis: clearly three-dimensional.
+let viewDir = norm((1, 2, phi + 1))
+let uAxis = norm(cross((1, 0, 0), viewDir))
+let vAxis = cross(viewDir, uAxis)
+let spin = 0.45
+let cs = cos(spin), sn = sin(spin)
+func proj(_ p: V) -> (x: Double, y: Double, z: Double) {
+    let x = dot(p, uAxis), y = dot(p, vAxis)
+    return (x * cs - y * sn, x * sn + y * cs, dot(p, viewDir))
+}
+let lightDir = norm((viewDir.x + 0.45 * uAxis.x + 0.3 * vAxis.x,
+                     viewDir.y + 0.45 * uAxis.y + 0.3 * vAxis.y,
+                     viewDir.z + 0.45 * uAxis.z + 0.3 * vAxis.z))
+
+// Core faces (pentagons) for the body underneath the spikes.
 var faceNormals: [V] = []
 for a in [-1.0, 1.0] { for b in [-1.0, 1.0] {
     faceNormals.append(norm((0, a, b * phi)))
     faceNormals.append(norm((a, b * phi, 0)))
     faceNormals.append(norm((a * phi, 0, b)))
 } }
-let uAxis = norm(cross((1, 0, 0), viewDir))
-let vAxis = cross(viewDir, uAxis)
-let spin = 0.32
-let cs = cos(spin), sn = sin(spin)
-func proj(_ p: V) -> (x: Double, y: Double, z: Double) {
-    let x = dot(p, uAxis), y = dot(p, vAxis)
-    return (x * cs - y * sn, x * sn + y * cs, dot(p, viewDir))
-}
-
-struct StarFace { let tips: [V]; let depth: Double; let facing: Double }
-var starFaces: [StarFace] = []
-var maxRadius = 0.0
+struct CoreFace { let indices: [Int]; let center: V }
+var coreFaces: [CoreFace] = []
 for n in faceNormals {
     let scores = dodeca.map { dot($0, n) }
     let top = scores.max()!
-    let verts = dodeca.enumerated().filter { abs(scores[$0.offset] - top) < 1e-9 }.map { $0.element }
-    guard verts.count == 5 else { continue }
-    let c: V = (verts.reduce(0.0) { $0 + $1.x } / 5, verts.reduce(0.0) { $0 + $1.y } / 5, verts.reduce(0.0) { $0 + $1.z } / 5)
-    let t1 = norm(cross(n, (1, 0, 0)))
-    let t2 = cross(n, t1)
-    let ordered = verts.sorted {
-        atan2(dot(sub($0, c), t2), dot(sub($0, c), t1)) < atan2(dot(sub($1, c), t2), dot(sub($1, c), t1))
-    }
-    // Extend each face into its pentagram: tips pushed past the pentagon vertices.
-    let tips = ordered.map { v -> V in
-        (c.x + (v.x - c.x) * 1.58, c.y + (v.y - c.y) * 1.58, c.z + (v.z - c.z) * 1.58)
-    }
-    for tip in tips { maxRadius = max(maxRadius, sqrt(dot(proj(tip), proj(tip)) - proj(tip).z * proj(tip).z)) }
-    let light = norm((viewDir.x + 0.4 * uAxis.x + 0.25 * vAxis.x,
-                      viewDir.y + 0.4 * uAxis.y + 0.25 * vAxis.y,
-                      viewDir.z + 0.4 * uAxis.z + 0.25 * vAxis.z))
-    starFaces.append(StarFace(tips: tips, depth: dot(c, viewDir), facing: dot(n, light)))
+    let idx = dodeca.indices.filter { abs(scores[$0] - top) < 1e-9 }
+    guard idx.count == 5 else { continue }
+    let c: V = (idx.reduce(0.0) { $0 + dodeca[$1].x } / 5,
+                idx.reduce(0.0) { $0 + dodeca[$1].y } / 5,
+                idx.reduce(0.0) { $0 + dodeca[$1].z } / 5)
+    coreFaces.append(CoreFace(indices: idx, center: c))
 }
-starFaces.sort { $0.depth < $1.depth }
-let frontFace = starFaces.map(\.depth).max()!
+
+// Spike rings: for each point, its six second-neighbours ordered around its axis.
+func ring(around i: Int) -> [Int] {
+    let byDistance = dodeca.indices.filter { $0 != i }.sorted { len(sub(units[$0], units[i])) < len(sub(units[$1], units[i])) }
+    let ringIdx = Array(byDistance.dropFirst(3).prefix(6))
+    let axis = units[i]
+    let seed: V = abs(axis.z) < 0.9 ? (0, 0, 1) : (1, 0, 0)
+    let t1 = norm(cross(axis, seed)), t2 = cross(axis, t1)
+    return ringIdx.sorted {
+        atan2(dot(sub(units[$0], axis), t2), dot(sub(units[$0], axis), t1)) <
+        atan2(dot(sub(units[$1], axis), t2), dot(sub(units[$1], axis), t1))
+    }
+}
+let rings = dodeca.indices.map(ring(around:))
+let maxRadius = dodeca.indices.map { let q = proj(tipPoint($0, 2.05)); return sqrt(q.x * q.x + q.y * q.y) }.max()!
 
 func point(_ p: V) -> NSPoint {
-    let q = proj(p), s = 36 / maxRadius
+    let q = proj(p), s = 37 / maxRadius
     return NSPoint(x: 50 + q.x * s, y: 50 + q.y * s)
 }
 
 func polyhedron(in ctx: CGContext, filled: Bool) {
-    let dark = (r: 0.14, g: 0.17, b: 0.20), steel = (r: 0.86, g: 0.89, b: 0.92)
+    struct Tri { let a: V, b: V, c: V; let depth: Double; let facing: Double; let spike: Bool }
+    var tris: [Tri] = []
+    func addTri(_ a: V, _ b: V, _ c: V, spike: Bool) {
+        var n = norm(cross(sub(b, a), sub(c, a)))
+        let centroid = ((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3)
+        if dot(n, centroid) < 0 { n = (-n.x, -n.y, -n.z) }
+        tris.append(Tri(a: a, b: b, c: c, depth: (proj(a).z + proj(b).z + proj(c).z) / 3,
+                        facing: dot(n, lightDir), spike: spike))
+    }
+    for face in coreFaces {
+        for i in 0..<5 { addTri(face.center, dodeca[face.indices[i]], dodeca[face.indices[(i + 1) % 5]], spike: false) }
+    }
+    for i in dodeca.indices {
+        let apex = tipPoint(i, 2.05)
+        let base = rings[i].map { tipPoint($0, 1.02) }
+        for k in base.indices { addTri(apex, base[k], base[(k + 1) % base.count], spike: true) }
+    }
+    tris.sort { $0.depth < $1.depth }
+    let dark = (r: 0.30, g: 0.34, b: 0.40), steel = (r: 0.90, g: 0.93, b: 0.96)
     let deepOrange = (r: 0.82, g: 0.33, b: 0.04), hotOrange = (r: 1.0, g: 0.56, b: 0.16)
-    let starOrder = [0, 2, 4, 1, 3]
-    for face in starFaces {
+    for tri in tris {
         let path = NSBezierPath()
-        for (i, idx) in starOrder.enumerated() {
-            if i == 0 { path.move(to: point(face.tips[idx])) } else { path.line(to: point(face.tips[idx])) }
-        }
-        path.close()
+        path.move(to: point(tri.a)); path.line(to: point(tri.b)); path.line(to: point(tri.c)); path.close()
         if filled {
-            let t = min(1, max(0, 0.12 + 0.88 * face.facing))
-            if face.depth == frontFace {
-                NSColor(srgbRed: deepOrange.r + (hotOrange.r - deepOrange.r) * t,
-                        green: deepOrange.g + (hotOrange.g - deepOrange.g) * t,
-                        blue: deepOrange.b + (hotOrange.b - deepOrange.b) * t, alpha: 1).setFill()
+            let shade = min(1, max(0, 0.18 + 0.82 * tri.facing))
+            let glow = min(1.12, max(0.78, 0.9 + 0.2 * (tri.depth / 4.5)))
+            if tri.spike && tri.facing > 0.78 {
+                NSColor(srgbRed: min(1, (deepOrange.r + (hotOrange.r - deepOrange.r) * shade) * glow),
+                        green: min(1, (deepOrange.g + (hotOrange.g - deepOrange.g) * shade) * glow),
+                        blue: min(1, (deepOrange.b + (hotOrange.b - deepOrange.b) * shade) * glow), alpha: 1).setFill()
+            } else if tri.spike {
+                NSColor(srgbRed: (dark.r + (steel.r - dark.r) * shade) * glow,
+                        green: (dark.g + (steel.g - dark.g) * shade) * glow,
+                        blue: (dark.b + (steel.b - dark.b) * shade) * glow, alpha: 1).setFill()
             } else {
-                NSColor(srgbRed: dark.r + (steel.r - dark.r) * t,
-                        green: dark.g + (steel.g - dark.g) * t,
-                        blue: dark.b + (steel.b - dark.b) * t, alpha: 1).setFill()
+                NSColor(srgbRed: dark.r * (0.55 + 0.45 * shade), green: dark.g * (0.55 + 0.45 * shade),
+                        blue: dark.b * (0.55 + 0.45 * shade), alpha: 1).setFill()
             }
         } else {
             NSColor.black.setFill()
         }
         path.fill()
-        if filled {
-            NSColor.white.withAlphaComponent(0.55).setStroke()
-            path.lineWidth = 1.4
-            path.stroke()
-        }
     }
 }
 
@@ -127,7 +150,7 @@ for points in [16, 32, 128, 256, 512] {
     }
 }
 
-// Menu-bar template: solid silhouette of the stellated star. 18pt at 2x and 3x.
+// Menu-bar template: solid silhouette of the stellated solid. 18pt at 2x and 3x.
 for (scale, suffix) in [(2, "@2x"), (3, "@3x")] {
     let pixels = 18 * scale
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
