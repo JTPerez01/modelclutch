@@ -10,7 +10,7 @@ build: .build/ModelClutch.icns
 	mkdir -p $(CONTENTS)/MacOS $(CONTENTS)/Resources
 	plutil -lint Info.plist
 	cp Info.plist $(CONTENTS)/
-	cp $(RESOURCES) .build/ModelClutch.icns $(CONTENTS)/Resources/
+	cp $(RESOURCES) .build/ModelClutch.icns .build/ModelClutch.iconset/MenuIcon@2x.png .build/ModelClutch.iconset/MenuIcon@3x.png $(CONTENTS)/Resources/
 	$(SWIFTC) -O $(SOURCES) -o $(CONTENTS)/MacOS/ModelClutch
 	otool -l $(CONTENTS)/MacOS/ModelClutch | awk '/minos/ { ok = ($$2 == "$(MIN_MACOS)") } END { exit !ok }'
 	codesign --force --sign - $(APP)

@@ -465,12 +465,20 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.toolTip = description
     }
 
+    private static let customMenuIcon: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "MenuIcon@3x", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.size = NSSize(width: 18, height: 18)
+        image.isTemplate = true
+        return image
+    }()
+
     private func render() {
         let ready = current?.model == "Ready" && (current?.gateway == nil || current?.gateway == "Running")
         let enabled = current?.enabled == true
         let state = current?.model ?? (statusError == nil ? "Checking…" : "Check setup")
         let label = transition ?? (current?.model_busy == true ? "Working" : state)
-        item.button?.image = NSImage(systemSymbolName: "switch.2", accessibilityDescription: "ModelClutch")
+        item.button?.image = Self.customMenuIcon ?? NSImage(systemSymbolName: "switch.2", accessibilityDescription: "ModelClutch")
         item.button?.alphaValue = ready || current?.model == "Listed" ? 1 : 0.65
         summary.title = "ModelClutch · \(label)"
         renderSpeed()
