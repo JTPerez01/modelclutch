@@ -7,7 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 from probes import ADAPTERS
-from model_info import inspect_model
+from model_info import inspect_model, native_context
 
 
 JOB_PREFIX = "local.modelclutch.runtime."
@@ -161,3 +161,33 @@ def add_model(content, request):
     models[mid] = model
     parse_catalog(json.dumps(data))
     return data, key, mid
+
+
+def refresh_contexts(content):
+    """Correct stale context ceilings from what each model file itself declares.
+
+    Returns (data, changes). The running server only echoes the window we ask
+    for, so the model metadata is the source of truth. A model whose declared
+    window is below its saved context, or whose command cannot pass a context,
+    is reported and left alone rather than breaking the catalog.
+    """
+    data = json.loads(content, object_pairs_hook=unique_keys)
+    parse_catalog(content)
+    changes = []
+    for key, runtime in data["runtimes"].items():
+        switchable = "{context}" in runtime.get("command", []) or "settings_path" in runtime
+        for mid, model in runtime["models"].items():
+            label = f"{key}/{mid}"
+            native = native_context(model.get("path", ""))
+            current = model.get("max_context")
+            if native is None or native == current:
+                continue
+            if not switchable:
+                changes.append(f"{label}: model declares {native:,} tokens but its command cannot pass a context")
+            elif native < max(2048, model["context"]):
+                changes.append(f"{label}: model declares {native:,} tokens, too small for the saved context {model['context']:,}")
+            else:
+                model["max_context"] = native
+                changes.append(f"{label}: max_context {current if current is not None else 'unset'} -> {native:,}")
+    parse_catalog(json.dumps(data))
+    return data, changes

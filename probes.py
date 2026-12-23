@@ -53,6 +53,34 @@ def listed(runtime, mid):
     return Observation("Not listed")
 
 
+def reasoning_caps(runtime, mid):
+    """Reasoning levels the running server advertises for a listed model.
+
+    Returns (efforts, default) when the model thinks, ([], None) when it is
+    listed without reasoning, and None whenever the answer is unknown (server
+    silent, model absent, or malformed data). Unknown never means "clear".
+    """
+    payload = fetch(runtime["base_url"] + "/models")
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not (isinstance(row, dict) and row.get("id") == mid):
+            continue
+        caps = row.get("reasoning")
+        if not isinstance(caps, dict):
+            return None
+        if caps.get("thinks") is not True:
+            return [], None
+        efforts = caps.get("efforts")
+        if (not isinstance(efforts, list) or not efforts
+                or not all(isinstance(e, str) and e.strip() for e in efforts)):
+            return None
+        default = caps.get("default")
+        return efforts, default if isinstance(default, str) and default.strip() else None
+    return None
+
+
 def llama(runtime, mid):
     result = listed(runtime, mid)
     if not result.available:
@@ -102,7 +130,15 @@ def omlx(runtime, mid):
     counts = [state.get(key) for key in ("active_requests", "waiting_requests")]
     counts = [n if type(n) is int and 0 <= n < 2**31 else None for n in counts]
     busy = True if any(counts) else (None if None in counts else False)
-    return Observation("Ready", busy, listed(runtime, mid).context, active=counts[0], waiting=counts[1])
+    # oMLX exposes a cumulative completion-token counter publicly. Reuse the
+    # Splash-style burst sampler; without decode-time counters the UI marks
+    # the resulting rate with '~' because it uses wall-clock time.
+    tokens = state.get("total_completion_tokens")
+    speed = None
+    if type(tokens) in (int, float) and math.isfinite(tokens) and tokens >= 0:
+        speed = {"tokens": tokens}
+    return Observation("Ready", busy, listed(runtime, mid).context, speed,
+                       active=counts[0], waiting=counts[1])
 
 
 def mlx(runtime, mid):
@@ -137,14 +173,23 @@ def splash(runtime, mid):
     if not result.available:
         return result
     keys = {"splash_decode_output_tokens_total": "tokens", "splash_prefill_tokens_per_second": "prefill",
-            "splash_ttft_p50_milliseconds": "ttft_ms"}
+            "splash_ttft_p50_milliseconds": "ttft_ms", "splash_frontend_active": "active",
+            "splash_frontend_waiting": "waiting", "splash_decode_wall_milliseconds_total": "decode_ms"}
     stats = read_metrics(runtime["base_url"].removesuffix("/v1"), keys)
     latency = stats.pop("ttft_ms", None)
-    return Observation("Listed", context=result.context, speed=stats if "tokens" in stats else None, ttft_ms=latency)
+    counts = [stats.pop(key, None) for key in ("active", "waiting")]
+    if "decode_ms" in stats:
+        # Cumulative decode-only time: lets the UI divide by engine time
+        # instead of wall clock, matching the server's own tok/s.
+        stats["decode_seconds"] = stats.pop("decode_ms") / 1000.0
+    active, waiting = [int(n) if n is not None and n.is_integer() and n < 2**31 else None for n in counts]
+    busy = True if active or waiting else (None if None in (active, waiting) else False)
+    return Observation("Listed", busy, result.context, stats if "tokens" in stats else None,
+                       active, waiting, latency)
 
 
 ADAPTERS = {"llama": llama, "omlx": omlx, "openai": listed, "splash": splash, "magnitude": listed, "mlx": mlx}
-NO_ACTIVITY_PROBE = {"openai", "splash", "magnitude", "mlx"}
+NO_ACTIVITY_PROBE = {"openai", "magnitude", "mlx"}
 
 
 def observe(runtime, mid):

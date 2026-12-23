@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import catalog
 import discovery
-from model_info import inspect_model
+from model_info import inspect_model, native_context
 
 
 def gguf_header():
@@ -17,6 +17,20 @@ def gguf_header():
                        (b"llama.attention.head_count_kv", 4), (b"llama.embedding_length", 2048),
                        (b"llama.attention.head_count", 16)]:
         header += struct.pack("<Q", len(key)) + key + struct.pack("<II", 4, value)
+    return header
+
+
+def gguf_with_tags(context):
+    """A GGUF whose string array precedes the architecture keys, like real exports."""
+    header = struct.pack("<4sIQQ", b"GGUF", 3, 0, 2)
+    tags = [b"qwen4moe", b"bert"]
+    payload = struct.pack("<IQ", 8, len(tags))
+    for tag in tags:
+        payload += struct.pack("<Q", len(tag)) + tag
+    key = b"general.tags"
+    header += struct.pack("<Q", len(key)) + key + struct.pack("<I", 9) + payload
+    key = b"qwen4exp.context_length"
+    header += struct.pack("<Q", len(key)) + key + struct.pack("<II", 4, context)
     return header
 
 
@@ -55,6 +69,80 @@ class Discovery(unittest.TestCase):
             info = inspect_model(first)
             self.assertEqual(info["bytes"], len(gguf_header()) + 6)
             self.assertEqual(info["kv_per_token"], 32768)
+
+
+class ContextDiscovery(unittest.TestCase):
+    def catalog(self, root, command, models):
+        return json.dumps({"schema_version": 1, "runtimes": {"local": {
+            "name": "Local", "adapter": "llama", "base_url": "http://127.0.0.1:18080/v1",
+            "command": command, "models": models}}})
+
+    def test_gguf_context_survives_string_arrays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "model.gguf"
+            path.write_bytes(gguf_with_tags(1048576))
+            self.assertEqual(native_context(path), 1048576)
+            self.assertEqual(inspect_model(path)["max_context"], 1048576)
+
+    def test_mlx_params_json_and_unknown_shapes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            mlx = root / "mlx-model"
+            mlx.mkdir()
+            (mlx / "config.json").write_text(json.dumps(
+                {"model_type": "llama", "text_config": {"max_position_embeddings": 32768}}))
+            self.assertEqual(native_context(mlx), 32768)
+            weights = root / "weights"
+            weights.mkdir()
+            (weights / "params.json").write_text(json.dumps({"max_position_embeddings": 1048576}))
+            shard = weights / "consolidated-00001-of-00004.safetensors"
+            shard.write_bytes(b"")
+            self.assertEqual(native_context(shard), 1048576)
+            sushi = root / "sushi-model"
+            sushi.mkdir()
+            (sushi / "params.json").write_text(json.dumps({"max_position_embeddings": 65536}))
+            (sushi / ".sushi-pull.json").write_text("{}")
+            self.assertEqual(native_context(sushi / ".sushi-pull.json"), 65536)
+            junk = root / "junk.gguf"
+            junk.write_bytes(b"not a gguf")
+            self.assertIsNone(native_context(junk))
+            self.assertIsNone(native_context(root / "nowhere"))
+
+    def test_refresh_corrects_stale_ceilings_and_leaves_unknown_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            gguf = root / "m.gguf"
+            gguf.write_bytes(gguf_with_tags(1048576))
+            content = self.catalog(root, ["/usr/bin/true", "-c", "{context}"], {
+                "stale": {"name": "Stale", "path": str(gguf), "context": 131072, "max_context": 131072},
+                "unset": {"name": "Unset", "path": str(gguf), "context": 4096},
+                "same": {"name": "Same", "path": str(gguf), "context": 4096, "max_context": 1048576},
+                "missing": {"name": "Missing", "path": str(root / "gone.gguf"), "context": 4096,
+                            "max_context": 8192}})
+            data, changes = catalog.refresh_contexts(content)
+            models = data["runtimes"]["local"]["models"]
+            self.assertEqual(models["stale"]["max_context"], 1048576)
+            self.assertEqual(models["unset"]["max_context"], 1048576)
+            self.assertEqual(models["same"]["max_context"], 1048576)
+            self.assertEqual(models["missing"]["max_context"], 8192)
+            self.assertEqual(len(changes), 2)
+            catalog.parse_catalog(json.dumps(data))
+
+    def test_refresh_reports_conflicts_instead_of_breaking_the_catalog(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            tiny = root / "tiny.gguf"
+            tiny.write_bytes(gguf_with_tags(4096))
+            content = self.catalog(root, ["/usr/bin/true", "-c", "{context}"], {
+                "small": {"name": "Small", "path": str(tiny), "context": 8192, "max_context": 16384}})
+            data, changes = catalog.refresh_contexts(content)
+            self.assertEqual(data["runtimes"]["local"]["models"]["small"]["max_context"], 16384)
+            self.assertTrue(any("too small" in change for change in changes))
+            fixed = self.catalog(root, ["/usr/bin/true"], {
+                "fixed": {"name": "Fixed", "path": str(tiny), "context": 4096}})
+            data, changes = catalog.refresh_contexts(fixed)
+            self.assertNotIn("max_context", data["runtimes"]["local"]["models"]["fixed"])
+            self.assertTrue(any("cannot pass a context" in change for change in changes))
 
 
 class Setup(unittest.TestCase):

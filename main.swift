@@ -22,6 +22,10 @@ struct Selection: Equatable {
     let context: Int
 }
 
+struct CatalogRefresh: Decodable {
+    let changes: [String]
+}
+
 struct StackStatus: Decodable {
     let model: String?
     let model_id: String?
@@ -35,6 +39,7 @@ struct StackStatus: Decodable {
     }
     let model_busy: Bool?
     let stop_blocker: String?
+    let stop_confirmation_pid: Int?
     let warnings: [String]?
     let pid: Int?
     let speed: SpeedSample?
@@ -177,6 +182,7 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             refresh()
         }
         if CommandLine.arguments.contains("--setup") { showSetup() }
+        syncContextCeilings(retries: 1)
         let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             self?.refresh()
         }
@@ -364,6 +370,18 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         render()
     }
 
+    // Options derive from the model's own ceiling: powers of two from 2,048 up,
+    // plus the exact ceiling and whatever window is currently selected.
+    static func contextOptions(maximum: Int, current: Int) -> [Int] {
+        var values: Set<Int> = [maximum, current]
+        var power = 2048
+        while power <= maximum {
+            values.insert(power)
+            power *= 2
+        }
+        return values.sorted()
+    }
+
     private func renderContext(_ selected: Selection?, model: ModelOption?, enabled: Bool) {
         guard let selected, let model else {
             contextRow.title = "Context"
@@ -381,8 +399,7 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         contextRow.title = label
         contextRow.submenu = contextMenu
         contextRow.isEnabled = enabled
-        let presets = [8192, 16384, 32768, 65536, 100000, 131072, 196608, 250000, 262144, 524288, 1048576]
-        let values = Set(presets.filter { $0 <= maximum } + [maximum, selected.context]).sorted()
+        let values = Self.contextOptions(maximum: maximum, current: selected.context)
         if values != contextValues {
             contextMenu.removeAllItems()
             for value in values {
@@ -438,7 +455,9 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func applySelection() {
         guard restart.isEnabled, let draft else { return }
         menu.cancelTracking()
-        run("restart", arguments: [draft.runtime, draft.model, String(draft.context)], transition: "Restarting…")
+        guard let confirmation = confirmSplashStop(button: "Switch Model") else { return }
+        run("restart", arguments: [draft.runtime, draft.model, String(draft.context)] + confirmation,
+            transition: "Restarting…")
     }
 
     private func configure(_ row: NSMenuItem, title: String, action: Selector) {
@@ -532,10 +551,43 @@ final class ModelClutchMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         run("status")
     }
 
+    // The running server only echoes the window we ask for, so model files are
+    // the source of truth for context ceilings. Correct stale catalog values
+    // once per launch; this is background housekeeping and never surfaces errors.
+    private func syncContextCeilings(retries: Int) {
+        worker.async {
+            do {
+                let result: CatalogRefresh = try Controller.call("refresh")
+                if !result.changes.isEmpty {
+                    DispatchQueue.main.async { [weak self] in self?.refresh() }
+                }
+            } catch {
+                guard retries > 0 else { return }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
+                    self?.syncContextCeilings(retries: retries - 1)
+                }
+            }
+        }
+    }
+
     @objc private func toggled() {
         let turnOff = current?.enabled == true
         guard toggle.isEnabled else { return }
-        run(turnOff ? "off" : "on", transition: turnOff ? "Stopping…" : "Starting…")
+        guard let confirmation = confirmSplashStop(button: "Stop Model") else { return }
+        run(turnOff ? "off" : "on", arguments: confirmation, transition: turnOff ? "Stopping…" : "Starting…")
+    }
+
+    private func confirmSplashStop(button: String) -> [String]? {
+        guard let pid = current?.stop_confirmation_pid else { return [] }
+        menu.cancelTracking()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Can’t check whether Splash is idle"
+        alert.informativeText = "Any requests still running in Splash may be interrupted. Continue only if your requests have finished."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: button)
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn ? [String(pid)] : nil
     }
 
     @objc private func showDashboard() {

@@ -66,26 +66,28 @@ Hover over a notice to see all warnings. Inspect the same state as JSON with `/u
 | `{host}`, `{port}` | Listener from `base_url` |
 | `{context}` | Selected token count |
 
-Each model requires `name`, `path` and positive integer `context`. Omit `max_context` for runtime-managed context. Otherwise set it to a supported upper limit (minimum 2,048) and supply `{context}` or an oMLX settings file. ModelClutch remembers windows per runtime and model.
+Each model requires `name`, `path` and positive integer `context`. Omit `max_context` for runtime-managed context. Otherwise set it to a supported upper limit (minimum 2,048) and supply `{context}` or an oMLX settings file. ModelClutch remembers windows per runtime and model. At launch, `control.py refresh` corrects stale ceilings from what each model file itself declares — GGUF metadata, MLX `config.json`, or a nano-style `params.json` — because a running server only echoes the window it was asked for. Unknown ceilings never overwrite saved values. The Context menu derives its options from the ceiling: powers of two from 2,048 up, plus the exact maximum and the current window.
 
 | Adapter | Checks | Activity | Speed |
 | --- | --- | --- | --- |
 | `llama` | `/v1/models`, `/health`, `/slots` | Slot activity | `/metrics` when `--metrics` is configured |
 | `mlx` | `/v1/models`, `/health` | Unknown | — |
-| `omlx` | `/api/status`, `/v1/models` | Active and waiting requests | — |
+| `omlx` | `/api/status`, `/v1/models` | Active and waiting requests | `/api/status` completion-token counter (server-wide wall-clock estimate) |
 | `openai` | `/v1/models` | Unknown | — |
-| `splash` | `/v1/models` | Unknown | Splash counters and prefill gauge |
+| `splash` | `/v1/models`, `/metrics` | Active and waiting requests when reported | Splash counters and prefill gauge |
 | `magnitude` | Local CLI load, `/v1/models` | Unknown | — |
 
 These are API contracts, not a list of certified server versions. `openai` means a **local OpenAI-compatible server**, not a cloud account. Managed MLX LM runs offline with an isolated Hub cache to support local files even on a fresh account. Ollama and LM Studio are observe-only.
 
-By default a failed activity check blocks a stop or switch. `mlx`, `openai`, `splash` and `magnitude` lack a reliable busy signal: to launch one, set `"allow_unverified_stop": true` **on that runtime** if you can ensure requests have finished yourself. The MLX setup checkbox configures this. The menu shows an activity warning. This option does not override failed listener checks, missing model IDs, a known busy state or failed `llama`/`omlx` probes.
+Splash profiles work without a catalog override. If Splash is listed but does not report activity, the app asks before stopping or switching. Known active or queued requests block the operation.
+
+By default a failed activity check blocks a stop or switch. `mlx`, `openai` and `magnitude` lack a reliable busy signal: to launch one, set `"allow_unverified_stop": true` **on that runtime** if you can ensure requests have finished yourself. The MLX setup checkbox configures this. Existing Splash profiles with this option keep their activity warning in place of the confirmation when metrics are unavailable. The option does not override failed listener checks, missing model IDs, a known busy state or failed `llama`/`omlx` probes.
 
 ### Optional integrations
 
 Both integrations are off by default. Add a top-level `"integrations": {"hermes": true, "opencode": true}` or enable just the one you use.
 
-- **OpenCode**: add `"opencode": {"provider": "local", "model": "my-model"}` to a model to update `limit.context` on that existing mapping in `~/.config/opencode/opencode.json`. Plain JSON only. The default model, provider registry and other entries are preserved.
+- **OpenCode**: add `"opencode": {"provider": "local", "model": "my-model"}` to a model to sync that existing mapping in `~/.config/opencode/opencode.json`: `limit.context`, plus the reasoning effort levels the *running* server advertises via `/v1/models`. A configured effort survives switches while the server still offers it; otherwise the server's default applies, and models that do not reason have their reasoning config removed. Plain JSON only. The default model, provider registry and other entries are preserved.
 - **Hermes**: advanced mode for the `~/.local/bin/hermes` CLI, `ai.hermes.gateway` user agent, and a two-space `model:` section in `~/.hermes/config.yaml`. Switching stops/starts that gateway and updates its model, endpoint, context and optional `penalty_override` values. The dashboard uses port 9119. This is a shared client configuration; see the [review](REVIEW.md) before enabling it.
 - **oMLX**: optional runtime `settings_path` points to a **dedicated** JSON settings file. The adapter merges model `settings`, sets the context, and makes the chosen model the sole pinned/default entry in that file.
 

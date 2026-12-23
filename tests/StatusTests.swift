@@ -37,5 +37,13 @@ func runTests() throws {
     let file = ModelInfo(path: "demo.gguf", kind: "gguf", bytes: 6 << 30, max_context: 65536, kv_per_token: 131072)
     precondition(!file.memory(context: 4096, physical: 16 << 30).1)
     precondition(file.memory(context: 65536, physical: 16 << 30).1)
+    let refresh = try JSONDecoder().decode(CatalogRefresh.self, from: Data(#"{"changes":["stale: 1 -> 2"]}"#.utf8))
+    precondition(refresh.changes == ["stale: 1 -> 2"])
+    precondition(ModelClutchMenu.contextOptions(maximum: 1048576, current: 131072)
+        == [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576])
+    precondition(ModelClutchMenu.contextOptions(maximum: 147456, current: 147456)
+        == [2048, 4096, 8192, 16384, 32768, 65536, 131072, 147456])
+    let odd = ModelClutchMenu.contextOptions(maximum: 1048576, current: 100000)
+    precondition(odd.contains(100000) && odd.last == 1048576 && odd == odd.sorted())
     print("Swift status and throughput checks passed")
 }

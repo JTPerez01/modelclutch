@@ -66,10 +66,21 @@ def gguf_metadata(path):
                 skip(read("Q"))
             elif tag == 9:
                 element, n = read("I"), read("Q")
-                # Large variable-width arrays usually follow the architecture metadata.
-                if element >= len(formats) or not formats[element]:
+                if element == 8:
+                    # String arrays (tags, merges) can precede architecture keys;
+                    # walk their length prefixes instead of giving up on everything
+                    # after them. The inspection budget still bounds the walk.
+                    if n > 1 << 20:
+                        break
+                    try:
+                        for _ in range(n):
+                            skip(read("Q"))
+                    except ValueError:
+                        break
+                elif element < len(formats) and formats[element]:
+                    skip(n * struct.calcsize("<" + formats[element]))
+                else:
                     break
-                skip(n * struct.calcsize("<" + formats[element]))
             elif tag < len(formats):
                 info[key.split(".", 1)[-1]] = read(formats[tag])
             else:
@@ -79,6 +90,36 @@ def gguf_metadata(path):
 
 def positive(n):
     return type(n) is int and 0 < n <= 2**31 - 1
+
+
+def native_context(path):
+    """The context window the model's own metadata declares, or None when unknown.
+
+    GGUF files carry it in the header; MLX and nano-style weight folders carry
+    max_position_embeddings in config.json or params.json. Best effort: any
+    problem yields None so callers keep whatever they already knew.
+    """
+    try:
+        path = Path(path).expanduser()
+        if path.is_file() and path.suffix.lower() == ".gguf":
+            value = gguf_metadata(path).get("context_length")
+            return value if positive(value) else None
+        folder = path if path.is_dir() else path.parent
+        for name in ("config.json", "params.json"):
+            candidate = folder / name
+            try:
+                config = small_json(candidate, 4 << 20)
+            except ValueError:
+                continue
+            meta = config.get("text_config") if isinstance(config.get("text_config"), dict) else config
+            value = meta.get("max_position_embeddings")
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            if positive(value):
+                return value
+    except (OSError, ValueError, struct.error):
+        return None
+    return None
 
 
 def dimensions(meta, mlx):

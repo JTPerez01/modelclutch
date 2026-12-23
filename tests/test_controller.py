@@ -76,6 +76,22 @@ class Probes(unittest.TestCase):
                                         "waiting_requests": 1}, self.models)
         self.assertTrue(result.busy)
 
+    def test_omlx_completion_counter_enables_wall_clock_speed(self):
+        result, urls = self.probe("omlx", {
+            "loaded_models": ["A"], "active_requests": 0, "waiting_requests": 0,
+            "total_completion_tokens": 300,
+        }, self.models)
+        self.assertEqual(result.speed, {"tokens": 300})
+        self.assertEqual(urls[0], "http://127.0.0.1:20001/inference/api/status")
+
+    def test_omlx_ignores_missing_or_invalid_token_counter(self):
+        for tokens in (None, "12", float("nan"), -1, True):
+            with self.subTest(tokens=tokens):
+                result, _ = self.probe("omlx", {
+                    "loaded_models": ["A"], "total_completion_tokens": tokens,
+                }, self.models)
+                self.assertIsNone(result.speed)
+
     def test_actual_llama_slot_window_overrides_advertised_maximum(self):
         result, _ = self.probe("llama", self.models, {"status": "ok"},
                                [{"is_processing": True, "n_ctx": 4096}],
@@ -96,6 +112,50 @@ class Probes(unittest.TestCase):
         self.assertEqual(urls[-1], "http://127.0.0.1:20001/inference/metrics")
         self.assertEqual(result.speed, {"tokens": 33})
 
+    def test_splash_activity_distinguishes_idle_busy_and_unknown(self):
+        for active, waiting, busy in (("0", "0", False), ("1", "0", True),
+                                      ("0", "2", True), ("NaN", "2", True),
+                                      ("0", None, None), ("0", "0.5", None)):
+            with self.subTest(active=active, waiting=waiting):
+                metrics = f"splash_frontend_active {active}\nsplash_decode_output_tokens_total 12"
+                if waiting is not None:
+                    metrics += f"\nsplash_frontend_waiting {waiting}"
+                result, _ = self.probe("splash", self.models, metrics)
+                self.assertIs(result.busy, busy)
+                self.assertEqual(result.active, None if active == "NaN" else int(active))
+                self.assertEqual(result.waiting, int(waiting) if waiting in ("0", "2") else None)
+                self.assertEqual(result.speed, {"tokens": 12})
+
+    def test_splash_decode_wall_enables_engine_time_speed(self):
+        result, _ = self.probe("splash", self.models,
+                               "splash_decode_output_tokens_total 300\n"
+                               "splash_decode_wall_milliseconds_total 1500\n")
+        self.assertEqual(result.speed, {"tokens": 300, "decode_seconds": 1.5})
+
+    def test_splash_without_decode_wall_stays_wall_clock_only(self):
+        result, _ = self.probe("splash", self.models, "splash_decode_output_tokens_total 33\n")
+        self.assertEqual(result.speed, {"tokens": 33})
+
+    def caps(self, payload):
+        with patch.object(probes, "fetch", return_value=payload):
+            return probes.reasoning_caps({"base_url": self.base}, "A")
+
+    def test_reasoning_caps_reads_the_advertised_levels(self):
+        payload = {"data": [{"id": "B"}, {"id": "A", "reasoning": {
+            "thinks": True, "efforts": ["low", "high", "xhigh"], "default": "low"}}]}
+        self.assertEqual(self.caps(payload), (["low", "high", "xhigh"], "low"))
+        self.assertEqual(self.caps({"data": [{"id": "A", "reasoning": {
+            "thinks": True, "efforts": ["max"]}}]}), (["max"], None))
+
+    def test_reasoning_caps_separates_silent_from_explicitly_plain(self):
+        silent = {"data": [{"id": "B"}]}                                  # model absent
+        plain = {"data": [{"id": "A", "reasoning": {"thinks": None, "efforts": [], "default": None}}]}
+        broken = {"data": [{"id": "A", "reasoning": {"thinks": True, "efforts": "high"}}]}
+        self.assertIsNone(self.caps(silent))                              # leave config alone
+        self.assertIsNone(self.caps(broken))                              # malformed: leave alone
+        self.assertIsNone(self.caps(None))                                # server unreachable
+        self.assertEqual(self.caps(plain), ([], None))                    # authoritative: clear
+
 
 class Switching(unittest.TestCase):
     def setUp(self):
@@ -114,6 +174,7 @@ class Switching(unittest.TestCase):
             launch=Mock(side_effect=AssertionError("Unexpected launchctl")),
             command=Mock(return_value=""), owns_port=Mock(return_value=True),
             footprint=Mock(return_value=None), check_port=Mock(), observe=Mock(return_value=self.idle),
+            reasoning_caps=Mock(return_value=None),
             activate=Mock(side_effect=self.start), deactivate=Mock(side_effect=self.stop),
         )
         isolated.start()
@@ -182,6 +243,37 @@ class Switching(unittest.TestCase):
         control.deactivate.assert_not_called()
         self.assertFalse(control.JOURNAL.exists())
 
+    def test_splash_starts_and_switches_when_idle_without_override(self):
+        self.catalog.runtimes["local-gguf"]["adapter"] = "splash"
+        control.observe.return_value = probes.Observation("Listed", False)
+        control.turn_on(self.catalog)
+        control.apply_selection(self.catalog, self.target)
+        self.assertEqual(control.status(self.catalog)["model_id"], "other")
+
+    def test_splash_unknown_activity_requires_confirmation_for_the_current_process(self):
+        self.catalog.runtimes["local-gguf"]["adapter"] = "splash"
+        control.observe.return_value = probes.Observation("Listed")
+        control.turn_on(self.catalog)
+        control.deactivate.reset_mock()
+        self.assertEqual(control.status(self.catalog)["stop_confirmation_pid"], 123)
+        with self.assertRaisesRegex(RuntimeError, "Confirm in ModelClutch"):
+            control.turn_off(self.catalog)
+        with self.assertRaisesRegex(RuntimeError, "process changed"):
+            control.apply_selection(self.catalog, self.target, confirmed_pid=124)
+        control.observe.return_value = probes.Observation("Listed", True)
+        with self.assertRaisesRegex(RuntimeError, "Requests in progress"):
+            control.turn_off(self.catalog, confirmed_pid=123)
+        control.owns_port.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "locked"):
+            control.turn_off(self.catalog, confirmed_pid=123)
+        control.deactivate.assert_not_called()
+        control.owns_port.return_value = True
+        control.observe.return_value = probes.Observation("Listed")
+        control.apply_selection(self.catalog, self.target, confirmed_pid=123)
+        self.assertEqual(control.status(self.catalog)["model_id"], "other")
+        control.turn_off(self.catalog, confirmed_pid=123)
+        self.assertNotIn(self.job, self.jobs)
+
     def test_failed_first_start_removes_new_files(self):
         control.activate.side_effect = RuntimeError("could not start")
         with self.assertRaisesRegex(RuntimeError, "restored"):
@@ -238,6 +330,38 @@ class Switching(unittest.TestCase):
         control.apply_selection(replace(self.catalog, opencode=True), self.target, 8192)
         data["providers"]["custom"]["models"]["key"]["limit"]["context"] = 8192
         self.assertEqual(control.read_json(control.OPENCODE_CONFIG), data)
+
+    def entry(self):
+        return control.read_json(control.OPENCODE_CONFIG)["providers"]["custom"]["models"]["key"]
+
+    def test_opencode_reasoning_follows_the_running_server(self):
+        control.write_json(control.OPENCODE_CONFIG, {"providers": {"custom": {"models": {
+            "key": {"capabilities": {"reasoning": {"supported": True, "effort": ["low", "medium", "high"]}},
+                    "body": {"reasoning_effort": "medium"}}}}}})
+        control.reasoning_caps.return_value = (["low", "high", "xhigh"], "low")
+        control.apply_selection(replace(self.catalog, opencode=True), self.target, 8192)
+        entry = self.entry()
+        self.assertEqual(entry["capabilities"]["reasoning"], {"supported": True, "effort": ["low", "high", "xhigh"]})
+        self.assertEqual(entry["body"]["reasoning_effort"], "low")  # stale medium falls back to the server default
+        self.assertEqual(entry["limit"]["context"], 8192)
+
+    def test_opencode_keeps_a_still_valid_effort_choice(self):
+        control.write_json(control.OPENCODE_CONFIG, {"providers": {"custom": {"models": {
+            "key": {"capabilities": {"reasoning": {"supported": True, "effort": ["low", "high", "xhigh"]}},
+                    "body": {"reasoning_effort": "xhigh"}}}}}})
+        control.reasoning_caps.return_value = (["low", "high", "xhigh"], "low")
+        control.apply_selection(replace(self.catalog, opencode=True), self.target, 8192)
+        self.assertEqual(self.entry()["body"]["reasoning_effort"], "xhigh")
+
+    def test_opencode_clears_reasoning_for_models_that_do_not_think(self):
+        control.write_json(control.OPENCODE_CONFIG, {"providers": {"custom": {"models": {
+            "key": {"capabilities": {"reasoning": {"supported": True, "effort": ["low"]}},
+                    "body": {"reasoning_effort": "low"}}}}}})
+        control.reasoning_caps.return_value = ([], None)
+        control.apply_selection(replace(self.catalog, opencode=True), self.target, 8192)
+        entry = self.entry()
+        self.assertNotIn("reasoning", entry["capabilities"])
+        self.assertNotIn("reasoning_effort", entry["body"])
 
     def test_sampler_restore_keeps_neighboring_yaml_sections(self):
         original = "model:\n  temperature: 0.8\nother:\n  temperature: 0.3\n"
